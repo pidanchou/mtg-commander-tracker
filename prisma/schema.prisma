@@ -1,0 +1,65 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model Player {
+  id        Int          @id @default(autoincrement())
+  name      String       @unique
+  elo       Int          @default(1000)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  games     GamePlayer[]
+}
+
+model Commander {
+  id        Int          @id @default(autoincrement())
+  name      String       @unique
+  nameEn    String?
+  mtgchId   String?
+  oracleId  String?
+  imageUrl  String?
+  colors    String?
+  typeLine  String?
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  games     GamePlayer[]
+}
+
+model Game {
+  id        Int          @id @default(autoincrement())
+  date      DateTime
+  title     String
+  location  String
+  notes     String?
+  createdAt DateTime     @default(now())
+  players   GamePlayer[]
+}
+
+model GamePlayer {
+  id                    Int       @id @default(autoincrement())
+  gameId                Int
+  playerId              Int
+  commanderId           Int
+  rank                  Int
+  eloChange             Int       @default(0)
+
+  // 指挥官快照（保存牌局时的数据，后续修改 Commander 表不影响历史记录）
+  commanderNameSnapshot  String?
+  commanderImageSnapshot String?
+
+  // ELO 快照
+  eloBefore             Int?
+  eloAfter              Int?
+  eloDelta              Int?
+
+  game      Game      @relation(fields: [gameId], references: [id])
+  player    Player    @relation(fields: [playerId], references: [id])
+  commander Commander @relation(fields: [commanderId], references: [id])
+
+  @@unique([gameId, playerId])
+}
