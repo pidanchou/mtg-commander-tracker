@@ -13,6 +13,7 @@ interface Player {
 interface PlayerEntry {
   playerId: number
   commanderInfo: SelectedCommander | null
+  commander2Info: SelectedCommander | null
   rank: number
 }
 
@@ -23,10 +24,10 @@ export default function NewGamePage() {
   const [location, setLocation] = useState('')
   const [notes, setNotes] = useState('')
   const [entries, setEntries] = useState<PlayerEntry[]>([
-    { playerId: 0, commanderInfo: null, rank: 1 },
-    { playerId: 0, commanderInfo: null, rank: 2 },
-    { playerId: 0, commanderInfo: null, rank: 3 },
-    { playerId: 0, commanderInfo: null, rank: 4 },
+    { playerId: 0, commanderInfo: null, commander2Info: null, rank: 1 },
+    { playerId: 0, commanderInfo: null, commander2Info: null, rank: 2 },
+    { playerId: 0, commanderInfo: null, commander2Info: null, rank: 3 },
+    { playerId: 0, commanderInfo: null, commander2Info: null, rank: 4 },
   ])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -63,8 +64,9 @@ export default function NewGamePage() {
       return
     }
 
+    // 验证每个玩家至少有一个指挥官
     if (entries.some((e) => !e.commanderInfo)) {
-      setError('请为每个玩家选择指挥官')
+      setError('请为每个玩家选择至少一个指挥官')
       return
     }
 
@@ -83,6 +85,7 @@ export default function NewGamePage() {
             playerId: e.playerId,
             rank: e.rank,
             commanderInfo: e.commanderInfo,
+            commander2Info: e.commander2Info || undefined,
           })),
         }),
       })
@@ -122,6 +125,22 @@ export default function NewGamePage() {
     setEntries((prev) => {
       const next = [...prev]
       next[index] = { ...next[index], commanderInfo: null }
+      return next
+    })
+  }
+
+  const handleCommander2Select = (index: number, info: SelectedCommander) => {
+    setEntries((prev) => {
+      const next = [...prev]
+      next[index] = { ...next[index], commander2Info: info }
+      return next
+    })
+  }
+
+  const handleCommander2Clear = (index: number) => {
+    setEntries((prev) => {
+      const next = [...prev]
+      next[index] = { ...next[index], commander2Info: null }
       return next
     })
   }
@@ -197,13 +216,30 @@ export default function NewGamePage() {
                   ))}
                 </select>
 
-                {/* 指挥官搜索 / 已选展示 */}
-                <div className="flex-1 min-w-0">
-                  <CommanderSearch
-                    value={entry.commanderInfo}
-                    onSelect={(info) => handleCommanderSelect(index, info)}
-                    onClear={() => handleCommanderClear(index)}
-                  />
+                {/* 指挥官搜索 */}
+                <div className="flex-1 min-w-0 space-y-2">
+                  {/* 指挥官①（必填） */}
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-gray-400 shrink-0 w-16">指挥官①</span>
+                    <div className="flex-1">
+                      <CommanderSearch
+                        value={entry.commanderInfo}
+                        onSelect={(info) => handleCommanderSelect(index, info)}
+                        onClear={() => handleCommanderClear(index)}
+                      />
+                    </div>
+                  </div>
+                  {/* 指挥官②（可选） */}
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-gray-400 shrink-0 w-16">指挥官②</span>
+                    <div className="flex-1">
+                      <CommanderSearch
+                        value={entry.commander2Info}
+                        onSelect={(info) => handleCommander2Select(index, info)}
+                        onClear={() => handleCommander2Clear(index)}
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
             ))}

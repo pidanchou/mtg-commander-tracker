@@ -27,7 +27,8 @@ model Commander {
   typeLine  String?
   createdAt DateTime     @default(now())
   updatedAt DateTime     @updatedAt
-  games     GamePlayer[]
+  games     GamePlayer[]       // 作为 commander1 的关联
+  gamesAs2 GamePlayer[]       @relation("Commander2")  // 作为 commander2 的关联
 }
 
 model Game {
@@ -52,6 +53,11 @@ model GamePlayer {
   commanderNameSnapshot  String?
   commanderImageSnapshot String?
 
+  // 第二指挥官（可选，用于拍档、选择身世等）
+  commander2Id              Int?
+  commander2NameSnapshot    String?
+  commander2ImageSnapshot   String?
+
   // ELO 快照
   eloBefore             Int?
   eloAfter              Int?
@@ -60,6 +66,7 @@ model GamePlayer {
   game      Game      @relation(fields: [gameId], references: [id])
   player    Player    @relation(fields: [playerId], references: [id])
   commander Commander @relation(fields: [commanderId], references: [id])
+  commander2 Commander? @relation("Commander2", fields: [commander2Id], references: [id])
 
   @@unique([gameId, playerId])
 }

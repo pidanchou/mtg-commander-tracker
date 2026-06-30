@@ -13,6 +13,7 @@ export async function GET() {
           include: {
             player: true,
             commander: true,
+            commander2: true,
           },
           orderBy: { rank: 'asc' },
         },
@@ -42,6 +43,7 @@ interface PlayerInput {
   rank: number
   commanderId?: number
   commanderInfo?: CommanderInfo
+  commander2Info?: CommanderInfo  // 第二指挥官（可选）
 }
 
 // 查找或创建 Commander 记录（在事务外执行，使用 prisma 直接操作）
@@ -169,11 +171,13 @@ export async function POST(request: NextRequest) {
     // 计算 ELO 变动
     const eloChanges = calculateEloChanges(currentElos)
 
-    // 预先解析所有 Commander（commanderInfo 模式需要查找/创建）
+    // 预先解析所有 Commander（commanderInfo / commander2Info 模式需要查找/创建）
     // 在事务外执行，避免事务类型兼容问题
     const resolvedCommanders: { id: number; name: string; imageUrl: string | null }[] = []
+    const resolvedCommanders2: ({ id: number; name: string; imageUrl: string | null } | null)[] = []
     for (let i = 0; i < sortedPlayers.length; i++) {
       const sp = sortedPlayers[i]
+      // 解析 commander1（必填）
       if (sp.commanderInfo) {
         const cmd = await resolveCommander(sp.commanderInfo)
         resolvedCommanders[i] = cmd
@@ -187,6 +191,13 @@ export async function POST(request: NextRequest) {
         resolvedCommanders[i] = { id: commander.id, name: commander.name, imageUrl: commander.imageUrl }
       } else {
         throw new Error('缺少指挥官信息')
+      }
+      // 解析 commander2（可选）
+      if (sp.commander2Info) {
+        const cmd2 = await resolveCommander(sp.commander2Info)
+        resolvedCommanders2[i] = cmd2
+      } else {
+        resolvedCommanders2[i] = null
       }
     }
 
@@ -210,6 +221,8 @@ export async function POST(request: NextRequest) {
         const eloAfter = eloBefore + eloChange
         const cmd = resolvedCommanders[i]
 
+        const cmd2 = resolvedCommanders2[i]
+
         await tx.gamePlayer.create({
           data: {
             gameId: newGame.id,
@@ -217,9 +230,13 @@ export async function POST(request: NextRequest) {
             commanderId: cmd.id,
             rank: sp.rank,
             eloChange,
-            // 指挥官快照
+            // 指挥官快照（commander1）
             commanderNameSnapshot: cmd.name,
             commanderImageSnapshot: cmd.imageUrl,
+            // 指挥官快照（commander2，可选）
+            commander2Id: cmd2?.id ?? null,
+            commander2NameSnapshot: cmd2?.name ?? null,
+            commander2ImageSnapshot: cmd2?.imageUrl ?? null,
             // ELO 快照
             eloBefore,
             eloAfter,
@@ -238,7 +255,7 @@ export async function POST(request: NextRequest) {
         where: { id: newGame.id },
         include: {
           players: {
-            include: { player: true, commander: true },
+            include: { player: true, commander: true, commander2: true },
             orderBy: { rank: 'asc' },
           },
         },

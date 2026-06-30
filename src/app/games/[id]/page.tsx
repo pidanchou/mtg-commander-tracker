@@ -18,6 +18,13 @@ function PlayerCommanderCard({
 }) {
   const imageUrl = gp.commanderImageSnapshot || gp.commander.imageUrl
   const commanderName = gp.commanderNameSnapshot || gp.commander.name
+  const hasCommander2 = !!(gp.commander2Id || gp.commander2NameSnapshot || gp.commander2)
+  const imageUrl2 = hasCommander2
+    ? (gp.commander2ImageSnapshot || gp.commander2?.imageUrl)
+    : null
+  const commanderName2 = hasCommander2
+    ? (gp.commander2NameSnapshot || gp.commander2?.name)
+    : null
 
   return (
     <div
@@ -28,7 +35,22 @@ function PlayerCommanderCard({
       }`}
     >
       {/* 卡图背景 */}
-      {imageUrl ? (
+      {hasCommander2 && imageUrl && imageUrl2 ? (
+        /* 双指挥官：左右各 50% + 中间渐隐过渡 */
+        <div className="absolute inset-0 flex">
+          <div
+            className="w-1/2 bg-cover bg-center"
+            style={{ backgroundImage: `url(${imageUrl})` }}
+          />
+          <div
+            className="w-1/2 bg-cover bg-center"
+            style={{ backgroundImage: `url(${imageUrl2})` }}
+          />
+          {/* 中间渐变过渡遮罩 */}
+          <div className="absolute inset-0 bg-gradient-to-r from-transparent via-black/30 to-transparent pointer-events-none" />
+        </div>
+      ) : imageUrl ? (
+        /* 单指挥官 */
         <div
           className="absolute inset-0 bg-cover bg-center"
           style={{ backgroundImage: `url(${imageUrl})` }}
@@ -61,7 +83,7 @@ function PlayerCommanderCard({
           {gp.player.name}
         </div>
         <div className="text-sm text-gray-300 truncate mt-0.5 drop-shadow-sm">
-          {commanderName}
+          {commanderName2 ? `${commanderName} + ${commanderName2}` : commanderName}
         </div>
         <div
           className={`text-base font-bold mt-2 drop-shadow-sm ${
@@ -119,6 +141,10 @@ function GameInfoPanel({ game }: { game: NonNullable<Awaited<ReturnType<typeof g
 function WinnerPanel({ winner }: { winner: NonNullable<Awaited<ReturnType<typeof getGame>>>['players'][number] }) {
   const commanderName = winner.commanderNameSnapshot || winner.commander.name
   const imageUrl = winner.commanderImageSnapshot || winner.commander.imageUrl
+  const hasCommander2 = !!(winner.commander2Id || winner.commander2NameSnapshot || winner.commander2)
+  const commanderName2 = hasCommander2
+    ? (winner.commander2NameSnapshot || winner.commander2?.name)
+    : null
 
   return (
     <div className="px-5 pt-5 border-t border-gray-700/50">
@@ -145,7 +171,7 @@ function WinnerPanel({ winner }: { winner: NonNullable<Awaited<ReturnType<typeof
             <span className="text-yellow-500">🏆</span>
           </div>
           <div className="text-sm text-gray-400 mt-0.5">
-            {commanderName}
+            {commanderName2 ? `${commanderName} + ${commanderName2}` : commanderName}
           </div>
         </div>
       </div>
@@ -217,7 +243,7 @@ async function getGame(id: number) {
     where: { id },
     include: {
       players: {
-        include: { player: true, commander: true },
+        include: { player: true, commander: true, commander2: true },
         orderBy: { rank: 'asc' },
       },
     },
@@ -247,6 +273,18 @@ export default async function GameDetailPage({ params }: Props) {
     const delta = gp.eloDelta ?? gp.eloChange
     return { gp, before, after, delta }
   })
+
+  // 胜者的指挥官名（含双指挥官）
+  const winnerCommanderName = winner
+    ? (() => {
+        const name1 = winner.commanderNameSnapshot || winner.commander.name
+        const has2 = !!(winner.commander2Id || winner.commander2NameSnapshot || winner.commander2)
+        const name2 = has2
+          ? (winner.commander2NameSnapshot || winner.commander2?.name)
+          : null
+        return name2 ? `${name1} + ${name2}` : name1
+      })()
+    : ''
 
   return (
     <div className="min-h-screen bg-slate-950 text-gray-100">
@@ -282,7 +320,7 @@ export default async function GameDetailPage({ params }: Props) {
                   </span>
                   <span className="text-gray-500">/</span>
                   <span className="text-gray-300">
-                    {winner.commanderNameSnapshot || winner.commander.name}
+                    {winnerCommanderName}
                   </span>
                 </div>
               )}
