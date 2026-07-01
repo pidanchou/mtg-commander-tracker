@@ -6,10 +6,14 @@ export default async function Home() {
     // 最近 10 场牌局
     prisma.game.findMany({
       take: 10,
-      orderBy: { date: 'desc' },
+      orderBy: [
+        { date: 'desc' },
+        { createdAt: 'desc' },
+        { id: 'desc' },
+      ],
       include: {
         players: {
-          include: { player: true, commander: true },
+          include: { player: true, commander: true, deck: true },
           orderBy: { rank: 'asc' },
         },
       },
@@ -48,6 +52,24 @@ export default async function Home() {
             className="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors shadow-sm"
           >
             🎮 记录牌局
+          </Link>
+          <Link
+            href="/export"
+            className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors"
+          >
+            💾 数据导出
+          </Link>
+          <Link
+            href="/import"
+            className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors"
+          >
+            📥 数据导入
+          </Link>
+          <Link
+            href="/elo/recalculate"
+            className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors"
+          >
+            📊 ELO 重算
           </Link>
         </div>
       </div>
@@ -98,6 +120,12 @@ export default async function Home() {
                       <span className="font-medium text-gray-700">{winner.player.name}</span>
                       <span className="text-gray-400">·</span>
                       <span className="text-gray-500">{winner.commanderNameSnapshot || winner.commander.name}</span>
+                      {(winner.deckNameSnapshot ?? winner.deck?.name) && (
+                        <>
+                          <span className="text-gray-300">·</span>
+                          <span className="text-gray-400 text-xs">{winner.deckNameSnapshot ?? winner.deck?.name}</span>
+                        </>
+                      )}
                     </div>
                   )}
 

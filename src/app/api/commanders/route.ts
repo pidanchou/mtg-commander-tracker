@@ -17,7 +17,7 @@ export async function GET() {
   }
 }
 
-// POST /api/commanders - 新增指挥官
+// POST /api/commanders - 查找或创建指挥官（按 name 去重）
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
@@ -30,9 +30,19 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    const trimmedName = name.trim()
+
+    // 先按 name 查找，已存在则直接返回
+    const existing = await prisma.commander.findUnique({
+      where: { name: trimmedName },
+    })
+    if (existing) {
+      return NextResponse.json(existing)
+    }
+
     const commander = await prisma.commander.create({
       data: {
-        name: name.trim(),
+        name: trimmedName,
         nameEn: nameEn || null,
         mtgchId: mtgchId || null,
         oracleId: oracleId || null,

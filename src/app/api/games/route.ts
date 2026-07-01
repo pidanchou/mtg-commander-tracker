@@ -44,6 +44,7 @@ interface PlayerInput {
   commanderId?: number
   commanderInfo?: CommanderInfo
   commander2Info?: CommanderInfo  // 第二指挥官（可选）
+  deckId?: number | null           // 关联套牌（可选）
 }
 
 // 查找或创建 Commander 记录（在事务外执行，使用 prisma 直接操作）
@@ -101,18 +102,28 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       )
     }
+
+    // 验证参与人数 2–6
     if (!players || players.length < 2) {
       return NextResponse.json(
         { error: '请添加至少 2 名玩家' },
         { status: 400 }
       )
     }
-
-    // 验证排名是否包含 1（冠军）
-    const ranks = players.map((p: { rank: number }) => p.rank)
-    if (!ranks.includes(1)) {
+    if (players.length > 6) {
       return NextResponse.json(
-        { error: '必须指定第一名（冠军）' },
+        { error: '最多 6 名玩家' },
+        { status: 400 }
+      )
+    }
+
+    // 验证名次必须是从 1 到 N 的连续整数
+    const ranks = players.map((p: { rank: number }) => p.rank)
+    const sortedRanks = [...ranks].sort((a: number, b: number) => a - b)
+    const expectedRanks = Array.from({ length: players.length }, (_, i) => i + 1)
+    if (JSON.stringify(sortedRanks) !== JSON.stringify(expectedRanks)) {
+      return NextResponse.json(
+        { error: '名次必须从 1 到 N 连续' },
         { status: 400 }
       )
     }
@@ -151,6 +162,27 @@ export async function POST(request: NextRequest) {
           { error: '请为每位玩家选择指挥官' },
           { status: 400 }
         )
+      }
+    }
+
+    // 验证 deckId（如果提供）：deck 必须存在且属于该玩家
+    for (const p of players) {
+      if (p.deckId) {
+        const deck = await prisma.deck.findUnique({
+          where: { id: p.deckId },
+        })
+        if (!deck) {
+          return NextResponse.json(
+            { error: `套牌 ID ${p.deckId} 不存在` },
+            { status: 400 }
+          )
+        }
+        if (deck.playerId !== p.playerId) {
+          return NextResponse.json(
+            { error: '所选套牌不属于该玩家' },
+            { status: 400 }
+          )
+        }
       }
     }
 
@@ -201,6 +233,20 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // 预先查询 deck 信息（用于快照）
+    const deckInfoMap = new Map<number, { name: string; moxfieldUrl: string | null }>()
+    for (const p of players) {
+      if (p.deckId) {
+        const deck = await prisma.deck.findUnique({
+          where: { id: p.deckId },
+          select: { name: true, moxfieldUrl: true },
+        })
+        if (deck) {
+          deckInfoMap.set(p.deckId, deck)
+        }
+      }
+    }
+
     // 使用事务创建牌局和关联记录，并更新玩家 ELO
     const game = await prisma.$transaction(async (tx) => {
       // 创建牌局
@@ -223,6 +269,9 @@ export async function POST(request: NextRequest) {
 
         const cmd2 = resolvedCommanders2[i]
 
+        // 获取 deck 快照
+        const deckInfo = sp.deckId ? deckInfoMap.get(sp.deckId) : undefined
+
         await tx.gamePlayer.create({
           data: {
             gameId: newGame.id,
@@ -237,6 +286,10 @@ export async function POST(request: NextRequest) {
             commander2Id: cmd2?.id ?? null,
             commander2NameSnapshot: cmd2?.name ?? null,
             commander2ImageSnapshot: cmd2?.imageUrl ?? null,
+            // 套牌关联
+            deckId: sp.deckId || null,
+            deckNameSnapshot: deckInfo?.name ?? null,
+            deckUrlSnapshot: deckInfo?.moxfieldUrl ?? null,
             // ELO 快照
             eloBefore,
             eloAfter,
@@ -255,7 +308,7 @@ export async function POST(request: NextRequest) {
         where: { id: newGame.id },
         include: {
           players: {
-            include: { player: true, commander: true, commander2: true },
+            include: { player: true, commander: true, commander2: true, deck: true },
             orderBy: { rank: 'asc' },
           },
         },

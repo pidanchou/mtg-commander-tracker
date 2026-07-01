@@ -111,8 +111,8 @@ d:/workspace/MTG/Tracker/
 │   │   │   └── new/page.tsx       # 新增指挥官页（手动添加）
 │   │   ├── games/
 │   │   │   ├── page.tsx           # 牌局列表页（全部牌局）
-│   │   │   ├── new/page.tsx       # 记录牌局页（核心页面）
-│   │   │   └── [id]/page.tsx      # 牌局详情页（深色战报 UI）
+│   │   │   ├── new/page.tsx       # 记录牌局页（核心页面，含玩家模糊搜索 + 双指挥官槽）
+│   │   │   └── [id]/page.tsx      # 牌局详情页（深色战报 UI，含编辑按钮 + 双指挥官显示）
 │   │   └── api/
 │   │       ├── players/route.ts   # 玩家 CRUD API
 │   │       ├── commanders/route.ts# 指挥官 CRUD API
@@ -120,7 +120,9 @@ d:/workspace/MTG/Tracker/
 │   │       └── cards/search/route.ts # 卡牌搜索代理 API
 │   ├── components/
 │   │   ├── Navbar.tsx             # 顶部导航栏
-│   │   └── CommanderSearch.tsx    # 指挥官搜索组件（独立提取）
+│   │   ├── CommanderSearch.tsx    # 指挥官搜索组件（独立提取）
+│   │   ├── PlayerSearch.tsx       # 玩家模糊搜索组件（本地过滤 + 键盘导航）
+│   │   └── GameEditButton.tsx     # 牌局编辑按钮 + 内联编辑表单
 │   ├── lib/
 │   │   ├── prisma.ts              # Prisma 客户端单例
 │   │   ├── elo.ts                 # ELO 计算算法
@@ -141,13 +143,16 @@ d:/workspace/MTG/Tracker/
 | 文件 | 用途 |
 |------|------|
 | [`src/app/page.tsx`](src/app/page.tsx) | 首页：最近 10 场牌局（2 列卡片网格）+ ELO 排行榜前 10 |
-| [`src/app/games/new/page.tsx`](src/app/games/new/page.tsx) | 记录牌局页面：选择 4 名玩家 → 搜索指挥官 → 填写信息 → 保存 |
-| [`src/app/games/[id]/page.tsx`](src/app/games/[id]/page.tsx) | 牌局详情页：深色战报 UI，2x2 指挥官卡片 + 右侧信息面板 |
-| [`src/app/api/games/route.ts`](src/app/api/games/route.ts) | 牌局 API：GET 列表（take:50）+ POST 创建（含 ELO 计算、Commander 缓存） |
+| [`src/app/games/new/page.tsx`](src/app/games/new/page.tsx) | 记录牌局页面：选择 4 名玩家（模糊搜索）→ 搜索指挥官（双槽）→ 填写信息 → 保存 |
+| [`src/app/games/[id]/page.tsx`](src/app/games/[id]/page.tsx) | 牌局详情页：深色战报 UI，2x2 指挥官卡片（含双指挥官显示）+ 右侧信息面板 + 编辑按钮 |
+| [`src/app/api/games/route.ts`](src/app/api/games/route.ts) | 牌局 API：GET 列表（take:50）+ POST 创建（含 ELO 计算、Commander 缓存、双指挥官支持） |
+| [`src/app/api/games/[id]/route.ts`](src/app/api/games/[id]/route.ts) | 牌局详情 API：GET 单局 + PATCH 编辑（标题/地点/备注） |
 | [`src/app/api/cards/search/route.ts`](src/app/api/cards/search/route.ts) | 卡牌搜索代理：前端 → 后端 → Scryfall（避免 CORS） |
 | [`src/lib/elo.ts`](src/lib/elo.ts) | ELO 算法：多人局拆两两对局，K=32 |
 | [`src/lib/mtgch.ts`](src/lib/mtgch.ts) | 卡牌搜索适配器：统一接口，优先 mtgch（stub）→ Scryfall fallback |
 | [`src/components/CommanderSearch.tsx`](src/components/CommanderSearch.tsx) | 指挥官搜索组件：300ms debounce、搜索状态管理、结果下拉 |
+| [`src/components/PlayerSearch.tsx`](src/components/PlayerSearch.tsx) | 玩家模糊搜索组件：本地过滤、键盘导航、已选玩家禁用 |
+| [`src/components/GameEditButton.tsx`](src/components/GameEditButton.tsx) | 牌局编辑按钮：内联表单编辑标题/地点/备注，PATCH 保存 |
 | [`prisma/schema.prisma`](prisma/schema.prisma) | 数据模型定义（4 个表） |
 
 ---
@@ -221,18 +226,24 @@ model GamePlayer {
   rank                  Int
   eloChange             Int       @default(0)
 
-  // 指挥官快照
+  // 指挥官快照（主指挥官）
   commanderNameSnapshot  String?
   commanderImageSnapshot String?
+
+  // 第二指挥官（双指挥官支持）
+  commander2Id           Int?
+  commander2NameSnapshot  String?
+  commander2ImageSnapshot String?
 
   // ELO 快照
   eloBefore             Int?
   eloAfter              Int?
   eloDelta              Int?
 
-  game      Game      @relation(fields: [gameId], references: [id])
-  player    Player    @relation(fields: [playerId], references: [id])
-  commander Commander @relation(fields: [commanderId], references: [id])
+  game      Game       @relation(fields: [gameId], references: [id])
+  player    Player     @relation(fields: [playerId], references: [id])
+  commander Commander  @relation(fields: [commanderId], references: [id])
+  commander2 Commander? @relation("Commander2", fields: [commander2Id], references: [id])
 
   @@unique([gameId, playerId])
 }
@@ -240,10 +251,11 @@ model GamePlayer {
 
 ### 5.5 快照机制说明
 
-**指挥官快照**（`commanderNameSnapshot` / `commanderImageSnapshot`）：
+**指挥官快照**（`commanderNameSnapshot` / `commanderImageSnapshot` / `commander2NameSnapshot` / `commander2ImageSnapshot`）：
 - 保存牌局时，将当时的指挥官名称和图片 URL 复制到 GamePlayer 记录中
 - 后续修改 Commander 表（如更新图片）不影响历史牌局的显示
 - 详情页优先使用快照字段，快照为空时 fallback 到 `commander.name` / `commander.imageUrl`
+- 第二指挥官快照字段（`commander2*`）均为可选，无双指挥官时留空
 
 **ELO 快照**（`eloBefore` / `eloAfter` / `eloDelta`）：
 - `eloBefore`：该玩家在牌局前的 ELO
@@ -263,8 +275,14 @@ model GamePlayer {
 
 ```
 首页 → 点击"记录牌局" → /games/new
-  → 选择 4 名玩家（下拉框）
-  → 为每位玩家搜索指挥官（CommanderSearch 组件）
+  → 为 4 个玩家槽位分别搜索选择玩家（PlayerSearch 组件）
+    → 输入玩家名 → 本地模糊过滤（case-insensitive includes）
+    → 已选玩家在其他槽位中自动禁用（disabledPlayerIds）
+    → 键盘导航（↑↓EnterEscape）+ 点击外部关闭
+    → 选中后显示玩家名 + ELO + 清除按钮
+    → 无结果时提示"没有找到玩家，请先在玩家页面添加"
+  → 为每位玩家搜索指挥官（CommanderSearch 组件，每玩家 2 个槽位）
+    → 主指挥官槽 + 可选第二指挥官槽（双指挥官支持）
     → 输入关键词 → 300ms debounce → /api/cards/search?q=xxx
     → 后端调用 Scryfall API → 返回卡牌列表
     → 点击选择 → 显示已选指挥官（小图 + 名称 + 颜色标签）
@@ -273,8 +291,8 @@ model GamePlayer {
     → POST /api/games
     → 后端验证（标题/地点/玩家/名次/指挥官）
     → 计算 ELO（calculateEloChanges）
-    → 解析/缓存 Commander（resolveCommander）
-    → 事务：创建 Game + 创建 GamePlayer（含快照）+ 更新 Player.elo
+    → 解析/缓存 Commander（resolveCommander，支持双指挥官）
+    → 事务：创建 Game + 创建 GamePlayer（含主/副指挥官快照 + ELO 快照）+ 更新 Player.elo
     → 返回完整牌局数据
   → 前端跳转到 /games/{id}
 ```
@@ -327,16 +345,17 @@ model GamePlayer {
 ```
 访问 /games/{id}
   → GameDetailPage（Server Component）
-  → prisma.game.findUnique({ where: { id }, include: { players: { player, commander } } })
+  → prisma.game.findUnique({ where: { id }, include: { players: { player, commander, commander2 } } })
   → 计算 eloChanges（eloBefore/eloAfter/eloDelta fallback）
   → 渲染：
-    顶部区域：返回链接 + 标题 + 日期/地点 + 冠军信息
+    顶部区域：返回链接 + 编辑按钮（GameEditButton）+ 标题 + 日期/地点 + 冠军信息
     左侧（2/3）：2x2 指挥官卡片网格
       - 每张卡片：指挥官图片背景 + 渐变遮罩 + 玩家名/指挥官名/ELO
+      - 双指挥官时：左右并排显示两张图片（各占 50% 宽度）
       - 冠军卡片：金色边框 + 🏆 标签
     右侧（1/3）：统一深色信息面板
       - Game Info：日期/地点/玩家数/标题
-      - Winner：胜者玩家名 + 指挥官名 + 🏆
+      - Winner：胜者玩家名 + 双指挥官名（如有）+ 🏆
       - ELO Changes：每人 before → after (+delta)
       - Notes：日记风格内框，保留换行
 ```
@@ -364,6 +383,10 @@ model GamePlayer {
 | 空备注处理 | ✅ | 无备注时显示"暂无备注"（斜体） |
 | CommanderSearch 组件提取 | ✅ | 从 games/new/page.tsx 提取为独立组件 |
 | 首页查询优化 | ✅ | ELO 排行榜使用 `select: { eloChange: true }` 避免冗余查询 |
+| 双指挥官支持 | ✅ | 每玩家可选第二指挥官（commander2Id + 快照），详情页双图并排显示 |
+| 玩家模糊搜索 | ✅ | PlayerSearch 组件：本地过滤、键盘导航、已选禁用、无结果提示 |
+| 牌局编辑功能 | ✅ | 详情页内联编辑标题/地点/备注，PATCH 保存，不修改排名/ELO |
+| GameEditButton 组件 | ✅ | 编辑按钮 + 内联表单，Client Component 独立于 Server Page |
 
 ---
 
@@ -383,7 +406,6 @@ model GamePlayer {
 
 | 问题 | 说明 |
 |------|------|
-| 缺少牌局编辑功能 | 目前只能记录和查看，无法修改已有牌局 |
 | 缺少牌局删除功能 | 无法删除错误记录的牌局 |
 | 缺少玩家详情页 | 无法查看单个玩家的历史对局和 ELO 曲线 |
 | 缺少指挥官胜率统计 | 无法查看某个指挥官的胜率 |
@@ -404,7 +426,7 @@ model GamePlayer {
 
 2. **重构 `src/app/api/games/route.ts`**
    - 拆分验证逻辑到独立函数
-   - 拆分 Commander 解析逻辑
+   - 拆分 Commander 解析逻辑（含双指挥官）
    - 保持事务逻辑清晰
 
 3. **接入真实 mtgch.com API**
@@ -412,24 +434,26 @@ model GamePlayer {
    - 实现中文卡牌名搜索
    - 使 `nameZh` 字段真正生效
 
-4. **增加牌局编辑功能**
-   - 编辑标题、地点、备注（不修改玩家/指挥官/排名）
-   - 或允许重新记录（删除旧局 + 创建新局）
-
 ### P2（以后再做）
 
-5. **增加牌局删除功能**
+4. **增加牌局删除功能**
    - 删除牌局时回滚 ELO 变化
    - 确认对话框
 
-6. **增加玩家详情页**
+5. **增加玩家详情页**
    - 显示玩家历史对局列表
    - ELO 变化曲线图
 
-7. **增加指挥官胜率统计**
+6. **增加指挥官胜率统计**
    - 按指挥官统计出场次数、胜率
 
-8. **增加导入/导出数据库备份**
+7. **增加导入/导出数据库备份**
+
+8. **增加牌局列表分页**
+   - 目前仅 `take: 50`，数据量增大后需加分页或"加载更多"
+
+9. **增加玩家列表分页**
+   - 无 `take` 限制，玩家数量多时可能性能问题
 
 ---
 
@@ -480,22 +504,30 @@ model GamePlayer {
 
 | 步骤 | 操作 | 预期结果 |
 |------|------|----------|
-| 6 | 在记录牌局页选择 4 名玩家 | 下拉框正常显示玩家列表 |
-| 7 | 在指挥官搜索框输入英文卡牌名（如 "Sol Ring"） | 300ms 后显示搜索结果，含图片和颜色 |
-| 8 | 点击搜索结果选择指挥官 | 显示已选指挥官（小图 + 名称 + 颜色标签） |
-| 9 | 填写标题、地点，点击"保存牌局" | 保存成功，跳转到 `/games/{id}` |
-| 10 | 查看详情页 | 4 张指挥官卡片（含图片背景）、胜者、ELO 变化、备注 |
-| 11 | 返回首页 | 最近牌局列表更新，ELO 排行榜更新 |
+| 6 | 在记录牌局页的玩家搜索框输入玩家名 | 实时显示模糊匹配结果（最多 10 个），已选玩家在其他槽位中灰色禁用 |
+| 7 | 使用键盘 ↑↓ 导航，Enter 选择玩家 | 选中后显示玩家名 + ELO + 清除按钮 |
+| 8 | 点击已选玩家的清除按钮 | 清除选择，回到搜索输入状态 |
+| 9 | 在指挥官搜索框输入英文卡牌名（如 "Sol Ring"） | 300ms 后显示搜索结果，含图片和颜色 |
+| 10 | 点击搜索结果选择主指挥官 | 显示已选指挥官（小图 + 名称 + 颜色标签） |
+| 11 | 为某玩家选择第二指挥官（可选） | 第二指挥官槽显示已选指挥官，详情页双图并排 |
+| 12 | 填写标题、地点，点击"保存牌局" | 保存成功，跳转到 `/games/{id}` |
+| 13 | 查看详情页 | 4 张指挥官卡片（含图片背景）、双指挥官并排显示、胜者、ELO 变化、备注 |
+| 14 | 点击详情页的编辑按钮 | 内联表单显示，可编辑标题/地点/备注 |
+| 15 | 修改标题后点击保存 | 标题更新，页面刷新显示新标题 |
+| 16 | 返回首页 | 最近牌局列表更新，ELO 排行榜更新 |
 
 ### 11.3 边界情况
 
 | 步骤 | 操作 | 预期结果 |
 |------|------|----------|
-| 12 | 搜索不存在的卡牌（如 "asdfghjkl"） | 显示"没有找到匹配的卡牌" |
-| 13 | 不填标题直接保存 | 显示"请输入牌局标题" |
-| 14 | 选择相同玩家两次 | 显示"不能选择相同的玩家" |
-| 15 | 不为某位玩家选择指挥官 | 显示"请为每个玩家选择指挥官" |
-| 16 | 查看无备注的牌局详情 | 备注区显示"暂无备注"（斜体） |
+| 17 | 搜索不存在的玩家名（如 "zzzxxx"） | 显示"没有找到玩家，请先在玩家页面添加" |
+| 18 | 搜索不存在的卡牌（如 "asdfghjkl"） | 显示"没有找到匹配的卡牌" |
+| 19 | 不填标题直接保存 | 显示"请输入牌局标题" |
+| 20 | 选择相同玩家两次 | 第二个槽位中该玩家灰色禁用，无法选中 |
+| 21 | 不为某位玩家选择指挥官 | 显示"请为每个玩家选择指挥官" |
+| 22 | 查看无备注的牌局详情 | 备注区显示"暂无备注"（斜体） |
+| 23 | 搜索玩家时按 Escape | 下拉关闭 |
+| 24 | 点击下拉外部区域 | 下拉关闭 |
 
 ---
 

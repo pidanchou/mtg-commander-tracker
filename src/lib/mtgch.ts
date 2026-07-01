@@ -4,15 +4,19 @@
  * 设计目标：统一搜索接口，后续可无缝切换数据源。
  *
  * 当前实现：
- * - mtgchSearchCards(): 大学院废墟 (mtgch.com) 搜索（TODO：待补充真实 endpoint）
- * - scryfallSearchCards(): Scryfall API 搜索（当前工作实现）
- * - searchCards(): 统一入口，优先尝试 mtgch，失败时回退到 Scryfall
+ * - scryfallMultilingualSearchCards(): Scryfall 多语言搜索（中文输入时优先）
+ * - localSearchCards():                本地 Commander 数据库搜索
+ * - mtgchSearchCards():               大学院废墟 (mtgch.com) 搜索（TODO）
+ * - scryfallSearchCards():            Scryfall API 英文搜索（fallback）
+ * - searchCards():                    统一入口，按优先级依次尝试
  *
  * 字段说明：
- * - name:     显示用名称（Scryfall 时为英文名；接入 mtgch 后为中文名）
- * - nameEn:   英文名（Scryfall 时与 name 相同；接入 mtgch 后为独立英文名）
- * - nameZh:   中文名（Scryfall 时为空字符串；接入 mtgch 后填充）
+ * - name:     显示用名称（多语言搜索时为中文名；英文搜索时为英文名）
+ * - nameEn:   英文名
+ * - nameZh:   中文名（英文搜索时为空字符串）
  */
+
+import prisma from '@/lib/prisma'
 
 export interface CardResult {
   id: string
@@ -23,7 +27,7 @@ export interface CardResult {
   colors: string[]
   typeLine: string
   oracleId: string
-  source: 'mtgch' | 'scryfall'
+  source: 'local' | 'mtgch' | 'scryfall'
 }
 
 interface ScryfallImageUris {
@@ -45,12 +49,47 @@ interface ScryfallCardFace {
 interface ScryfallCard {
   id: string
   name: string
+  printed_name?: string       // 多语言印刷名（中文输入时存在）
+  printed_type_line?: string  // 多语言类型行
   oracle_id: string
   type_line: string
   layout: string
   colors: string[]
   image_uris?: ScryfallImageUris
   card_faces?: ScryfallCardFace[]
+}
+
+/**
+ * 本地 Commander 数据库搜索
+ *
+ * 在本地 Commander 表中按 name（中文）或 nameEn（英文）模糊搜索。
+ * 适用于已录入数据库的指挥官，支持中文名搜索。
+ */
+export async function localSearchCards(query: string): Promise<CardResult[]> {
+  const commanders = await prisma.commander.findMany({
+    where: {
+      OR: [
+        { name: { contains: query } },
+        ...(query.trim() ? [{ nameEn: { contains: query } }] : []),
+      ],
+    },
+    take: 20,
+  })
+
+  return commanders.map((c) => {
+    const colors: string[] = c.colors ? JSON.parse(c.colors) : []
+    return {
+      id: String(c.id),
+      name: c.name,
+      nameEn: c.nameEn ?? '',
+      nameZh: c.name,
+      imageUrl: c.imageUrl,
+      colors,
+      typeLine: c.typeLine ?? '',
+      oracleId: c.oracleId ?? '',
+      source: 'local' as const,
+    }
+  })
 }
 
 /**
@@ -62,7 +101,7 @@ interface ScryfallCard {
  *   - https://mtgch.com/api/cards/search?q=
  *   - https://api.mtgch.com/cards/search?q=
  *
- * 当前返回 null 表示"未实现"，由 searchCards() 自动回退到 Scryfall。
+ * 当前返回 null 表示"未实现"，由 searchCards() 自动跳过。
  */
 export async function mtgchSearchCards(query: string): Promise<CardResult[] | null> {
   // TODO: 实现 mtgch.com 真实搜索
@@ -72,7 +111,7 @@ export async function mtgchSearchCards(query: string): Promise<CardResult[] | nu
   // const data = await res.json()
   // return data.map(...)
 
-  console.log(`[mtgch] 搜索 "${query}" - mtgch endpoint 尚未实现，返回 null 触发 Scryfall 回退`)
+  console.log(`[mtgch] 搜索 "${query}" - mtgch endpoint 尚未实现，返回 null`)
   return null
 }
 
@@ -130,7 +169,78 @@ function getScryfallFrontName(card: ScryfallCard): string {
 }
 
 /**
- * Scryfall API 卡牌搜索（工作实现）
+ * 尝试用指定语言搜索 Scryfall（多语言模式）
+ *
+ * @param lang 语言代码，如 'zhs'（简体中文）或 'any'（任意语言）
+ */
+async function tryScryfallLang(query: string, lang: string): Promise<CardResult[]> {
+  const url = `https://api.scryfall.com/cards/search?q=${encodeURIComponent(query)}+lang:${lang}&include_multilingual=true&unique=prints`
+
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'mtg-commander-tracker/1.0' },
+  })
+
+  if (!res.ok) {
+    if (res.status === 404) {
+      return []
+    }
+    throw new Error(`Scryfall 多语言搜索失败: ${res.status} ${res.statusText}`)
+  }
+
+  const data = await res.json()
+  const cards: ScryfallCard[] = data.data ?? []
+
+  return cards.map((card) => {
+    const frontName = getScryfallFrontName(card)
+    const cnName = card.printed_name ?? ''
+
+    return {
+      id: card.id,
+      name: card.printed_name || frontName,
+      nameEn: card.name,
+      nameZh: cnName,
+      imageUrl: getScryfallImageUrl(card),
+      colors: getScryfallColors(card),
+      typeLine: card.printed_type_line ?? getScryfallTypeLine(card),
+      oracleId: card.oracle_id,
+      source: 'scryfall' as const,
+    }
+  })
+}
+
+/**
+ * Scryfall 多语言卡牌搜索（中文输入时优先使用）
+ *
+ * 搜索策略：
+ * 1. 检测 query 是否包含中文字符
+ * 2. 如果是中文，先尝试 lang:zhs（简体中文）
+ * 3. 如果没结果，再尝试 lang:any（任意语言）
+ * 4. 非中文输入直接返回空数组，由调用方决定 fallback
+ */
+export async function scryfallMultilingualSearchCards(query: string): Promise<CardResult[]> {
+  const hasChinese = /[\u4e00-\u9fff]/.test(query)
+
+  if (!hasChinese) {
+    return []
+  }
+
+  // 第一轮：简体中文
+  const zhsResults = await tryScryfallLang(query, 'zhs')
+  if (zhsResults.length > 0) {
+    return zhsResults
+  }
+
+  // 第二轮：任意语言（更宽松）
+  const anyResults = await tryScryfallLang(query, 'any')
+  if (anyResults.length > 0) {
+    return anyResults
+  }
+
+  return []
+}
+
+/**
+ * Scryfall API 卡牌搜索（英文 fallback）
  */
 export async function scryfallSearchCards(query: string): Promise<CardResult[]> {
   const url = `https://api.scryfall.com/cards/search?q=${encodeURIComponent(query)}&unique=prints`
@@ -170,35 +280,76 @@ export async function scryfallSearchCards(query: string): Promise<CardResult[]> 
 /**
  * 统一卡牌搜索入口
  *
- * 搜索策略：
- * 1. 优先尝试 mtgchSearchCards()
- * 2. 如果 mtgch 返回 null（未实现）或出错，回退到 Scryfall
+ * 搜索策略（按优先级）：
  *
- * 中文搜索说明：
- * Scryfall 不支持中文卡牌名搜索（如"克仑可"），
- * 会返回空数组。后续接入 mtgch 后中文搜索将正常工作。
- * 届时 name 将填充中文名，nameEn 填充英文名，nameZh 与 name 相同。
+ * 中文输入时（包含中文字符）：
+ * 1. Scryfall 多语言搜索 lang:zhs（简体中文）
+ * 2. Scryfall 多语言搜索 lang:any（任意语言，更宽松）
+ * 3. 本地 Commander 数据库搜索（补充已录入的指挥官）
+ * 4. Scryfall 英文搜索（最终 fallback）
+ *
+ * 英文输入时：
+ * 1. Scryfall 英文搜索
+ * 2. 本地 Commander 数据库搜索（补充）
+ *
+ * 中文字符检测：/[\u4e00-\u9fff]/
  */
 export async function searchCards(query: string): Promise<CardResult[]> {
   if (!query.trim()) {
     return []
   }
 
-  // 优先尝试 mtgch
-  try {
-    const mtgchResults = await mtgchSearchCards(query)
-    if (mtgchResults !== null) {
-      return mtgchResults
+  const hasChinese = /[\u4e00-\u9fff]/.test(query)
+
+  if (hasChinese) {
+    // ── 中文输入：优先 Scryfall 多语言搜索 ──
+    try {
+      const multilingualResults = await scryfallMultilingualSearchCards(query)
+      if (multilingualResults.length > 0) {
+        return multilingualResults
+      }
+    } catch (err) {
+      console.warn('[scryfall-multilingual] 多语言搜索失败，尝试其他来源:', err)
     }
-  } catch (err) {
-    console.warn('[mtgch] 搜索失败，回退到 Scryfall:', err)
+
+    // 本地 Commander 缓存搜索（补充）
+    try {
+      const localResults = await localSearchCards(query)
+      if (localResults.length > 0) {
+        return localResults
+      }
+    } catch (err) {
+      console.warn('[local] 本地搜索失败:', err)
+    }
+
+    // 最终 fallback：Scryfall 英文搜索
+    try {
+      return await scryfallSearchCards(query)
+    } catch (err) {
+      console.error('[scryfall] 搜索失败:', err)
+      throw new Error('卡牌搜索服务暂时不可用，请稍后重试')
+    }
   }
 
-  // 回退到 Scryfall
+  // ── 英文输入：优先 Scryfall 英文搜索 ──
   try {
-    return await scryfallSearchCards(query)
+    const scryfallResults = await scryfallSearchCards(query)
+    if (scryfallResults.length > 0) {
+      return scryfallResults
+    }
   } catch (err) {
-    console.error('[scryfall] 搜索失败:', err)
-    throw new Error('卡牌搜索服务暂时不可用，请稍后重试')
+    console.warn('[scryfall] 英文搜索失败，尝试本地搜索:', err)
   }
+
+  // 本地 Commander 缓存搜索（补充）
+  try {
+    const localResults = await localSearchCards(query)
+    if (localResults.length > 0) {
+      return localResults
+    }
+  } catch (err) {
+    console.warn('[local] 本地搜索失败:', err)
+  }
+
+  return []
 }

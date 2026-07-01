@@ -4,12 +4,17 @@ import prisma from '@/lib/prisma'
 export default async function GamesPage() {
   const games = await prisma.game.findMany({
     take: 50,
-    orderBy: { date: 'desc' },
+    orderBy: [
+      { date: 'desc' },
+      { createdAt: 'desc' },
+      { id: 'desc' },
+    ],
     include: {
       players: {
         include: {
           player: true,
           commander: true,
+          deck: true,
         },
         orderBy: { rank: 'asc' },
       },
@@ -62,6 +67,11 @@ export default async function GamesPage() {
                       <span className="font-medium text-gray-700">{gp.player.name}</span>
                       <span className="text-gray-400">·</span>
                       <span className="text-gray-500">{gp.commander.name}</span>
+                      {(gp.deckNameSnapshot ?? gp.deck?.name) && (
+                        <span className="text-gray-400 text-xs ml-1">
+                          ({gp.deckNameSnapshot ?? gp.deck?.name})
+                        </span>
+                      )}
                     </div>
                     <span
                       className={`text-xs font-medium ${

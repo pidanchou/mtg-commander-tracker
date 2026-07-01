@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import prisma from '@/lib/prisma'
 import GameEditButton from '@/components/GameEditButton'
+import GameDeleteButton from '@/components/GameDeleteButton'
 
 interface Props {
   params: Promise<{ id: string }>
@@ -16,6 +17,9 @@ function PlayerCommanderCard({
   gp: NonNullable<Awaited<ReturnType<typeof getGame>>>['players'][number]
   isWinner: boolean
 }) {
+  // MTG 竖版卡图裁切位置：聚焦牌名栏 + 插画区域，减少规则文字区
+  const CARD_ART_POSITION = 'center 0%'
+
   const imageUrl = gp.commanderImageSnapshot || gp.commander.imageUrl
   const commanderName = gp.commanderNameSnapshot || gp.commander.name
   const hasCommander2 = !!(gp.commander2Id || gp.commander2NameSnapshot || gp.commander2)
@@ -25,6 +29,10 @@ function PlayerCommanderCard({
   const commanderName2 = hasCommander2
     ? (gp.commander2NameSnapshot || gp.commander2?.name)
     : null
+
+  // 套牌信息（优先使用快照，其次从关联的 deck 获取）
+  const deckName = gp.deckNameSnapshot ?? gp.deck?.name ?? null
+  const deckUrl = gp.deckUrlSnapshot ?? gp.deck?.moxfieldUrl ?? null
 
   return (
     <div
@@ -39,12 +47,12 @@ function PlayerCommanderCard({
         /* 双指挥官：左右各 50% + 中间渐隐过渡 */
         <div className="absolute inset-0 flex">
           <div
-            className="w-1/2 bg-cover bg-center"
-            style={{ backgroundImage: `url(${imageUrl})` }}
+            className="w-1/2 bg-cover"
+            style={{ backgroundImage: `url(${imageUrl})`, backgroundPosition: CARD_ART_POSITION }}
           />
           <div
-            className="w-1/2 bg-cover bg-center"
-            style={{ backgroundImage: `url(${imageUrl2})` }}
+            className="w-1/2 bg-cover"
+            style={{ backgroundImage: `url(${imageUrl2})`, backgroundPosition: CARD_ART_POSITION }}
           />
           {/* 中间渐变过渡遮罩 */}
           <div className="absolute inset-0 bg-gradient-to-r from-transparent via-black/30 to-transparent pointer-events-none" />
@@ -52,8 +60,8 @@ function PlayerCommanderCard({
       ) : imageUrl ? (
         /* 单指挥官 */
         <div
-          className="absolute inset-0 bg-cover bg-center"
-          style={{ backgroundImage: `url(${imageUrl})` }}
+          className="absolute inset-0 bg-cover"
+          style={{ backgroundImage: `url(${imageUrl})`, backgroundPosition: CARD_ART_POSITION }}
         />
       ) : (
         <div className="absolute inset-0 bg-gray-800 flex items-center justify-center">
@@ -85,6 +93,23 @@ function PlayerCommanderCard({
         <div className="text-sm text-gray-300 truncate mt-0.5 drop-shadow-sm">
           {commanderName2 ? `${commanderName} + ${commanderName2}` : commanderName}
         </div>
+        {/* 套牌信息 */}
+        {deckName && (
+          <div className="text-xs text-gray-400 truncate mt-1 drop-shadow-sm">
+            {deckUrl ? (
+              <a
+                href={deckUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="text-indigo-400 hover:text-indigo-300 underline"
+              >
+                {deckName} ↗
+              </a>
+            ) : (
+              deckName
+            )}
+          </div>
+        )}
         <div
           className={`text-base font-bold mt-2 drop-shadow-sm ${
             gp.eloChange > 0
@@ -179,6 +204,52 @@ function WinnerPanel({ winner }: { winner: NonNullable<Awaited<ReturnType<typeof
   )
 }
 
+function DecksPanel({
+  players,
+}: {
+  players: NonNullable<Awaited<ReturnType<typeof getGame>>>['players']
+}) {
+  // 只列出有关联套牌的玩家（快照或关联 deck）
+  const playersWithDecks = players.filter((gp) => gp.deckNameSnapshot ?? gp.deck?.name)
+
+  if (playersWithDecks.length === 0) return null
+
+  return (
+    <div className="px-5 pt-5 border-t border-gray-700/50">
+      <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">
+        Decks / 套牌
+      </h3>
+      <div className="space-y-2.5">
+        {playersWithDecks.map((gp) => {
+          const dn = gp.deckNameSnapshot ?? gp.deck?.name ?? null
+          const du = gp.deckUrlSnapshot ?? gp.deck?.moxfieldUrl ?? null
+          return (
+            <div key={gp.id} className="flex items-center justify-between text-sm">
+              <span className="text-gray-300 truncate mr-2">
+                {gp.player.name}
+              </span>
+              <span className="text-gray-400 whitespace-nowrap text-xs">
+                {du ? (
+                  <a
+                    href={du}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-indigo-400 hover:text-indigo-300 underline"
+                  >
+                    {dn} ↗
+                  </a>
+                ) : (
+                  dn
+                )}
+              </span>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 function EloChangesPanel({
   eloChanges,
 }: {
@@ -243,11 +314,28 @@ async function getGame(id: number) {
     where: { id },
     include: {
       players: {
-        include: { player: true, commander: true, commander2: true },
+        include: { player: true, commander: true, commander2: true, deck: true },
         orderBy: { rank: 'asc' },
       },
     },
   })
+}
+
+// ─── 辅助函数 ─────────────────────────────────────────────
+
+/**
+ * 根据玩家数量返回详情页卡片网格的 Tailwind class
+ * 2 人：左右对战式双列
+ * 3 人：三列
+ * 4 人：保持当前 2x2
+ * 5–6 人：大屏 3 列网格
+ */
+function getGameGridClass(playerCount: number): string {
+  if (playerCount === 2) return 'grid grid-cols-1 md:grid-cols-2 gap-4'
+  if (playerCount === 3) return 'grid grid-cols-1 md:grid-cols-3 gap-4'
+  if (playerCount === 4) return 'grid grid-cols-1 md:grid-cols-2 gap-4'
+  // 5–6 人
+  return 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4'
 }
 
 // ─── 页面组件 ─────────────────────────────────────────────
@@ -265,6 +353,17 @@ export default async function GameDetailPage({ params }: Props) {
   if (!game) {
     notFound()
   }
+
+  // 判断当前牌局是否是最新一局
+  const latestGame = await prisma.game.findFirst({
+    orderBy: [
+      { date: 'desc' },
+      { createdAt: 'desc' },
+      { id: 'desc' },
+    ],
+    select: { id: true },
+  })
+  const isLatest = latestGame?.id === gameId
 
   const winner = game.players.find((gp) => gp.rank === 1)
   const eloChanges = game.players.map((gp) => {
@@ -325,12 +424,15 @@ export default async function GameDetailPage({ params }: Props) {
                 </div>
               )}
             </div>
-            <GameEditButton
-              gameId={gameId}
-              initialTitle={game.title}
-              initialLocation={game.location}
-              initialNotes={game.notes}
-            />
+            <div className="flex items-center gap-2">
+              <GameDeleteButton gameId={gameId} isLatest={isLatest} />
+              <GameEditButton
+                gameId={gameId}
+                initialTitle={game.title}
+                initialLocation={game.location}
+                initialNotes={game.notes}
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -338,9 +440,9 @@ export default async function GameDetailPage({ params }: Props) {
       {/* ─── 主体：左右布局 ─── */}
       <div className="max-w-6xl mx-auto px-6 py-6">
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* 左侧：2x2 玩家卡片 */}
+          {/* 左侧：玩家卡片（按人数动态布局） */}
           <div className="lg:col-span-2">
-            <div className="grid grid-cols-2 gap-4">
+            <div className={getGameGridClass(game.players.length)}>
               {game.players.map((gp) => (
                 <PlayerCommanderCard
                   key={gp.id}
@@ -355,6 +457,7 @@ export default async function GameDetailPage({ params }: Props) {
           <div className="bg-gray-800/80 rounded-xl border border-gray-700/50 overflow-hidden">
             <GameInfoPanel game={game} />
             {winner && <WinnerPanel winner={winner} />}
+            <DecksPanel players={game.players} />
             <EloChangesPanel eloChanges={eloChanges} />
             <NotesPanel notes={game.notes} />
           </div>

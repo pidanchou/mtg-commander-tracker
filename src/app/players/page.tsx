@@ -37,7 +37,14 @@ export default async function PlayersPage() {
               {players.map((player, index) => (
                 <tr key={player.id} className="border-b border-gray-100 last:border-0 hover:bg-gray-50">
                   <td className="px-6 py-4 text-sm text-gray-400">{index + 1}</td>
-                  <td className="px-6 py-4 text-sm font-medium text-gray-800">{player.name}</td>
+                  <td className="px-6 py-4 text-sm font-medium">
+                    <Link
+                      href={`/players/${player.id}`}
+                      className="text-indigo-600 hover:text-indigo-800 hover:underline transition-colors"
+                    >
+                      {player.name}
+                    </Link>
+                  </td>
                   <td className="px-6 py-4 text-sm text-right">
                     <span className={`font-semibold ${player.elo >= 1000 ? 'text-green-600' : 'text-red-500'}`}>
                       {player.elo}

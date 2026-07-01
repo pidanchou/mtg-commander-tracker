@@ -14,6 +14,7 @@ model Player {
   createdAt DateTime     @default(now())
   updatedAt DateTime     @updatedAt
   games     GamePlayer[]
+  decks     Deck[]
 }
 
 model Commander {
@@ -29,6 +30,8 @@ model Commander {
   updatedAt DateTime     @updatedAt
   games     GamePlayer[]       // 作为 commander1 的关联
   gamesAs2 GamePlayer[]       @relation("Commander2")  // 作为 commander2 的关联
+  primaryDecks   Deck[] @relation("DeckPrimaryCommander")
+  secondaryDecks Deck[] @relation("DeckSecondaryCommander")
 }
 
 model Game {
@@ -58,6 +61,14 @@ model GamePlayer {
   commander2NameSnapshot    String?
   commander2ImageSnapshot   String?
 
+  // 关联套牌（可选）
+  deckId              Int?
+  deck                Deck?   @relation(fields: [deckId], references: [id])
+
+  // 套牌快照
+  deckNameSnapshot    String?
+  deckUrlSnapshot     String?
+
   // ELO 快照
   eloBefore             Int?
   eloAfter              Int?
@@ -69,4 +80,26 @@ model GamePlayer {
   commander2 Commander? @relation("Commander2", fields: [commander2Id], references: [id])
 
   @@unique([gameId, playerId])
+}
+
+model Deck {
+  id          Int      @id @default(autoincrement())
+
+  playerId    Int
+  player      Player   @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  name        String
+  description String?
+  moxfieldUrl String?
+
+  commanderId  Int?
+  commander    Commander? @relation("DeckPrimaryCommander", fields: [commanderId], references: [id])
+
+  commander2Id Int?
+  commander2   Commander? @relation("DeckSecondaryCommander", fields: [commander2Id], references: [id])
+
+  gamePlayers GamePlayer[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }

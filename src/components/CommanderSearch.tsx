@@ -11,7 +11,7 @@ export interface CardSearchResult {
   colors: string[]
   typeLine: string
   oracleId: string
-  source: 'mtgch' | 'scryfall'
+  source: 'local' | 'mtgch' | 'scryfall'
 }
 
 export interface SelectedCommander {

@@ -15,6 +15,9 @@ export default function Navbar() {
             <Link href="/commanders" className="hover:text-indigo-200 transition-colors">
               指挥官
             </Link>
+            <Link href="/decks" className="hover:text-indigo-200 transition-colors">
+              套牌库
+            </Link>
             <Link href="/games" className="hover:text-indigo-200 transition-colors">
               牌局
             </Link>
